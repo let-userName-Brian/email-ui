@@ -4,9 +4,11 @@ import type { Edge, Node } from "reactflow";
 import { api } from "../api/client";
 import { EditorHelpDrawer } from "../builder/EditorHelpDrawer";
 import { FlowCanvas } from "../builder/FlowCanvas";
+import { FlowProblems } from "../builder/FlowProblems";
 import { NodeConfigPanel } from "../builder/NodeConfigPanel";
 import { NodePalette } from "../builder/NodePalette";
 import { RunResultsDrawer } from "../builder/RunResultsDrawer";
+import { validateFlow } from "../builder/validateFlow";
 import { CcaisTemplatesView } from "../components/CcaisTemplatesView";
 import { FlowsView, type FlowsSection } from "../components/FlowsView";
 import { MailboxView } from "../components/MailboxView";
@@ -227,6 +229,12 @@ export function UserView({
     [nodes, edges]
   );
 
+  const problems = useMemo(() => validateFlow(document), [document]);
+  const errorCount = useMemo(
+    () => problems.filter((p) => p.severity === "error").length,
+    [problems]
+  );
+
   const openEditor = () => setScreen("editor");
 
   const loadDocument = (doc: FlowDocument) => {
@@ -422,6 +430,10 @@ export function UserView({
       setError("Add at least one node before saving.");
       return;
     }
+    if (errorCount > 0) {
+      setError(`Fix ${errorCount} connection error${errorCount > 1 ? "s" : ""} before saving.`);
+      return;
+    }
     if (!activeMailbox) {
       setError("Select an inbox before saving.");
       return;
@@ -470,6 +482,10 @@ export function UserView({
   }, [setNodes]);
 
   const doRun = async () => {
+    if (errorCount > 0) {
+      setError(`Fix ${errorCount} connection error${errorCount > 1 ? "s" : ""} before running.`);
+      return;
+    }
     if (!activeMailbox) {
       setError("Select an inbox before running a dry-run.");
       return;
@@ -673,19 +689,35 @@ export function UserView({
                 )}
               </div>
               <div className="row gap" style={{ margin: 0 }}>
-                <Button onClick={doSave} loading={saving} disabled={nodes.length === 0}>
+                <Button
+                  onClick={doSave}
+                  loading={saving}
+                  disabled={nodes.length === 0 || errorCount > 0}
+                  title={
+                    errorCount > 0
+                      ? `Fix ${errorCount} connection error${errorCount > 1 ? "s" : ""} to enable`
+                      : undefined
+                  }
+                >
                   {currentFlowId ? "Save" : "Create flow"}
                 </Button>
                 <Button
                   variant="primary"
                   onClick={doRun}
                   loading={running}
-                  disabled={nodes.length === 0}
+                  disabled={nodes.length === 0 || errorCount > 0}
+                  title={
+                    errorCount > 0
+                      ? `Fix ${errorCount} connection error${errorCount > 1 ? "s" : ""} to enable`
+                      : undefined
+                  }
                 >
                   Run dry-run
                 </Button>
               </div>
             </div>
+
+            <FlowProblems problems={problems} onSelectNode={setSelectedId} />
 
             <div className="builder">
               <NodePalette />
