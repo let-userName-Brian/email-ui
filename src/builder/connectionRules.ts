@@ -118,9 +118,23 @@ const NODE_PORTS: Record<string, NodePorts> = {
   tool_list_folders: { sources: [{ match: eq("tools"), portType: "tool" }], targets: [] },
 };
 
-function portsForType(type: string | undefined): NodePorts {
+export function portsForType(type: string | undefined): NodePorts {
   if (type && NODE_PORTS[type]) return NODE_PORTS[type];
   return PIPELINE;
+}
+
+/** Port type of a source handle, or null if the handle isn't a valid output. */
+export function sourcePortType(type: string | undefined, handleId: string | null): PortType | null {
+  return portsForType(type).sources.find((p) => p.match(handleId))?.portType ?? null;
+}
+
+/** Target port spec for a handle, or null if the handle isn't a valid input. */
+export function targetPortSpec(
+  type: string | undefined,
+  handleId: string | null
+): { portType: PortType; maxEdges?: number } | null {
+  const port = portsForType(type).targets.find((p) => p.match(handleId));
+  return port ? { portType: port.portType, maxEdges: port.maxEdges } : null;
 }
 
 function labelFor(type: string | undefined): string {
