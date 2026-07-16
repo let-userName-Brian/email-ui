@@ -41,6 +41,19 @@ export function EditorHelpDrawer({ open, onClose }: Props) {
         </section>
 
         <section className="help-section">
+          <h4>Connection rules</h4>
+          <p>
+            Handles are typed, so only compatible ports connect: pipeline outputs (right) go to
+            pipeline inputs (left); a <strong>Model</strong> only wires into an AI hub&apos;s{" "}
+            <strong>model</strong> port, and tools into its <strong>tools</strong> port. Invalid
+            drags (wrong type, feeding a trigger, self-loops, or loops in the graph) are refused as
+            you draw them. Whole-flow issues appear in a panel above the canvas:{" "}
+            <strong>errors</strong> (red) block Save and Run until fixed; <strong>warnings</strong>{" "}
+            (yellow) are advisory.
+          </p>
+        </section>
+
+        <section className="help-section">
           <h4>Parallel and Join</h4>
           <p>
             Use a <strong>Parallel</strong> node to fork into concurrent branches. Wire each branch
