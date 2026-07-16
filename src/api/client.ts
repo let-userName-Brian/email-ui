@@ -33,6 +33,59 @@ export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+/**
+ * Turn a FastAPI error `detail` into a readable string. Handles plain strings,
+ * the connection-safety guard's structured shape ({ message, problems: [...] }),
+ * FastAPI's 422 validation arrays ([{ msg }]), and falls back to null so the
+ * caller can use a status-based default instead of dumping raw JSON.
+ */
+function formatErrorDetail(detail: unknown): string | null {
+  if (detail == null) return null;
+  if (typeof detail === "string") return detail.trim() || null;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) =>
+        item && typeof item === "object"
+          ? String(
+              (item as Record<string, unknown>).message ??
+                (item as Record<string, unknown>).msg ??
+                ""
+            )
+          : String(item ?? "")
+      )
+      .filter(Boolean);
+    return msgs.length ? msgs.join("; ") : null;
+  }
+  if (typeof detail === "object") {
+    const d = detail as Record<string, unknown>;
+    if (Array.isArray(d.problems)) {
+      const msgs = d.problems
+        .map((p) =>
+          p && typeof p === "object" ? String((p as Record<string, unknown>).message ?? "") : ""
+        )
+        .filter(Boolean);
+      const combined = [typeof d.message === "string" ? d.message : "", msgs.join("; ")]
+        .filter(Boolean)
+        .join(" ");
+      if (combined) return combined;
+    }
+    if (typeof d.message === "string" && d.message.trim()) return d.message.trim();
+    if (d.detail !== undefined) return formatErrorDetail(d.detail);
+  }
+  return null;
+}
+
+/** Best-effort readable message from a parsed error body, else the fallback. */
+function errorMessageFrom(body: unknown, fallback: string): string {
+  if (body && typeof body === "object") {
+    const b = body as Record<string, unknown>;
+    return (
+      formatErrorDetail(b.detail) ?? formatErrorDetail(b.message) ?? formatErrorDetail(body) ?? fallback
+    );
+  }
+  return formatErrorDetail(body) ?? fallback;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -46,8 +99,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const text = await resp.text();
   const data = text ? JSON.parse(text) : undefined;
   if (!resp.ok) {
-    const detail = (data && (data.detail || data.message)) || resp.statusText;
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new Error(errorMessageFrom(data, resp.statusText));
   }
   return data as T;
 }
@@ -132,14 +184,13 @@ async function postSse(
 
   if (!resp.ok) {
     const text = await resp.text();
-    let detail = resp.statusText;
+    let parsed: unknown = text;
     try {
-      const parsed = text ? JSON.parse(text) : undefined;
-      detail = (parsed && (parsed.detail || parsed.message)) || detail;
+      parsed = text ? JSON.parse(text) : undefined;
     } catch {
-      detail = text || detail;
+      parsed = text;
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new Error(errorMessageFrom(parsed, resp.statusText || text || "Request failed"));
   }
 
   const reader = resp.body?.getReader();
