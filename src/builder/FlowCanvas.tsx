@@ -6,10 +6,17 @@ import ReactFlow, {
   addEdge,
   useReactFlow,
 } from "reactflow";
-import type { Connection, Edge, Node, OnEdgesChange, OnNodesChange } from "reactflow";
+import type {
+  Connection,
+  Edge,
+  Node,
+  OnConnectStartParams,
+  OnEdgesChange,
+  OnNodesChange,
+} from "reactflow";
 import { nodeTypes } from "./nodes";
-import { NODE_KIND_BY_TYPE, defaultConfigFor } from "./palette";
-import { canConnect } from "./connectionRules";
+import { NODE_KIND_BY_TYPE, clampHandleCount, defaultConfigFor } from "./palette";
+import { canConnect, nodeHasPortOfType, sourcePortType, targetPortSpec } from "./connectionRules";
 
 interface Props {
   nodes: Node[];
@@ -35,6 +42,40 @@ function Canvas(props: Props) {
     (c: Connection) => canConnect(c, rf.getNodes(), rf.getEdges()),
     [rf]
   );
+
+  // Dim nodes that can't accept the connection being dragged; leave compatible
+  // ones at full strength so valid drop targets stand out.
+  const onConnectStart = useCallback(
+    (_: unknown, { nodeId, handleId, handleType }: OnConnectStartParams) => {
+      if (!nodeId || !handleType) return;
+      const src = rf.getNode(nodeId);
+      if (!src) return;
+      const neededType =
+        handleType === "source"
+          ? sourcePortType(src.type, handleId)
+          : targetPortSpec(src.type, handleId)?.portType ?? null;
+      if (!neededType) return;
+      const candidateSide = handleType === "source" ? "target" : "source";
+      setNodes((nds) =>
+        nds.map((n) => {
+          if (n.id === nodeId) return n;
+          const ok = nodeHasPortOfType(n.type, neededType, candidateSide);
+          return { ...n, style: { ...n.style, opacity: ok ? 1 : 0.35 } };
+        })
+      );
+    },
+    [rf, setNodes]
+  );
+
+  const clearConnectHints = useCallback(() => {
+    setNodes((nds) =>
+      nds.map((n) => {
+        if (!n.style || n.style.opacity === undefined) return n;
+        const { opacity: _drop, ...rest } = n.style;
+        return { ...n, style: rest };
+      })
+    );
+  }, [setNodes]);
 
   const onConnect = useCallback(
     (c: Connection) => {
@@ -62,9 +103,35 @@ function Canvas(props: Props) {
         position,
         data: { label: kind.label, config: defaultConfigFor(type) },
       };
+
+      // Dropping a Parallel scaffolds its matching Join (pre-wired) so the
+      // fork/join scope is balanced and obvious from the start.
+      if (type === "parallel") {
+        const branchCount = clampHandleCount(node.data.config?.branchCount, 2);
+        const join: Node = {
+          id: nextNodeId("join"),
+          type: "join",
+          position: { x: position.x + 360, y: position.y },
+          data: {
+            label: NODE_KIND_BY_TYPE.join.label,
+            config: { ...defaultConfigFor("join"), inputCount: branchCount },
+          },
+        };
+        const pairEdges: Edge[] = Array.from({ length: branchCount }, (_, i) => ({
+          id: `e-${Date.now()}-${i}`,
+          source: node.id,
+          sourceHandle: `branch-${i}`,
+          target: join.id,
+          targetHandle: `in-${i}`,
+        }));
+        setNodes((nds) => nds.concat(node, join));
+        setEdges((eds) => eds.concat(pairEdges));
+        return;
+      }
+
       setNodes((nds) => nds.concat(node));
     },
-    [rf, setNodes]
+    [rf, setNodes, setEdges]
   );
 
   return (
@@ -76,6 +143,8 @@ function Canvas(props: Props) {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectStart={onConnectStart}
+        onConnectEnd={clearConnectHints}
         isValidConnection={isValidConnection}
         onDrop={onDrop}
         onDragOver={onDragOver}
