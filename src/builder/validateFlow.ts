@@ -183,6 +183,41 @@ function findCycle(ctx: Ctx): string[] {
   return [];
 }
 
+/**
+ * Node ids that belong to the Parallel/Loop scope opened by `nodeId` (including
+ * the node itself and its closing Join). Empty for non-scope nodes. Used to
+ * highlight a scope when its Parallel/Loop is selected.
+ */
+export function scopeMemberIds(doc: FlowDocument, nodeId: string): string[] {
+  if (!doc.nodes.length) return [];
+  const ctx = build(doc);
+  const type = ctx.typeOf.get(nodeId);
+  if (type === "parallel") {
+    const branchStarts = (ctx.controlOut.get(nodeId) ?? []).map((c) => c.to);
+    const interior = collectUntil(
+      branchStarts,
+      ctx.controlAdj,
+      (id) => id === nodeId || ctx.typeOf.get(id) === "join"
+    );
+    const members = new Set<string>([nodeId, ...interior]);
+    // include the closing Join(s): a join directly downstream of the parallel or its interior
+    for (const from of [nodeId, ...interior]) {
+      for (const to of ctx.controlAdj.get(from) ?? []) {
+        if (ctx.typeOf.get(to) === "join") members.add(to);
+      }
+    }
+    return [...members];
+  }
+  if (type === "loop") {
+    const bodyStarts = (ctx.controlOut.get(nodeId) ?? [])
+      .filter((c) => (c.handle ?? "") !== "done")
+      .map((c) => c.to);
+    const body = collectUntil(bodyStarts, ctx.controlAdj, (id) => id === nodeId);
+    return [nodeId, ...body];
+  }
+  return [];
+}
+
 export function validateFlow(doc: FlowDocument): FlowProblem[] {
   const problems: FlowProblem[] = [];
   if (!doc.nodes.length) return problems;
