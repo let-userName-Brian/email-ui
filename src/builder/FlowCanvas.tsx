@@ -9,6 +9,7 @@ import ReactFlow, {
 import type { Connection, Edge, Node, OnEdgesChange, OnNodesChange } from "reactflow";
 import { nodeTypes } from "./nodes";
 import { NODE_KIND_BY_TYPE, defaultConfigFor } from "./palette";
+import { canConnect } from "./connectionRules";
 
 interface Props {
   nodes: Node[];
@@ -30,9 +31,17 @@ function Canvas(props: Props) {
   const wrapper = useRef<HTMLDivElement>(null);
   const rf = useReactFlow();
 
+  const isValidConnection = useCallback(
+    (c: Connection) => canConnect(c, rf.getNodes(), rf.getEdges()),
+    [rf]
+  );
+
   const onConnect = useCallback(
-    (c: Connection) => setEdges((eds) => addEdge({ ...c, id: `e-${Date.now()}` }, eds)),
-    [setEdges]
+    (c: Connection) => {
+      if (!canConnect(c, rf.getNodes(), rf.getEdges())) return;
+      setEdges((eds) => addEdge({ ...c, id: `e-${Date.now()}` }, eds));
+    },
+    [rf, setEdges]
   );
 
   const onDragOver = useCallback((e: React.DragEvent) => {
@@ -67,6 +76,7 @@ function Canvas(props: Props) {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        isValidConnection={isValidConnection}
         onDrop={onDrop}
         onDragOver={onDragOver}
         onNodeClick={(_, node) => onSelectNode(node.id)}
