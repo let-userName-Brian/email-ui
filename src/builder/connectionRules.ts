@@ -1,10 +1,12 @@
 /**
  * Connection rules — Phase 1 (local, pairwise) of the flow connection-safety system.
  *
- * This module is the single declarative source of truth for which handles may
- * connect to which. It is intentionally framework-light (plain data + pure
- * functions) so it can be unit-tested and, later, shared with a whole-graph
- * validator (Phase 2) and mirrored on the backend (Phase 3).
+ * The rule *data* (which handle carries which port type, and cardinality) lives
+ * in `connectionSpec.json`, the single shared source of truth mirrored into the
+ * backend (email-api `app/engine/connection_spec.json`). This module only
+ * interprets that spec and implements the pairwise `canConnect` logic; the
+ * whole-graph validator (`validateFlow.ts`) and the backend guard read the same
+ * spec, so port rules are defined in exactly one place.
  *
  * Model:
  *   - Every handle has a `PortType`. A connection is legal only when the source
@@ -12,19 +14,9 @@
  *     data only talks to matching data").
  *   - `control` = the message pipeline / execution order (left `in` / right `out`).
  *   - `model` / `tool` = data-binding ports wired into an AI hub (bottom ports).
- *
- * Phase 1 enforces, live in the canvas:
- *   - port-type compatibility (rules out cross-wiring, e.g. a tool into a filter)
- *   - output-only / input-only nodes (can't feed a trigger, model, or tool)
- *   - per-input cardinality caps (e.g. an AI hub takes one model; a join input
- *     takes one branch)
- *   - self-connections and control-flow cycles
- *
- * Whole-graph concerns (unbalanced fork/join, scope nesting caps, dead nodes,
- * multi-trigger union, action-before-classify warnings) are Phase 2 and live in
- * a separate `validateFlow` pass.
  */
 import { NODE_KIND_BY_TYPE } from "./palette";
+import spec from "./connectionSpec.json";
 
 export type PortType = "control" | "model" | "tool";
 
@@ -59,68 +51,59 @@ export interface RuleConnection {
   targetHandle?: string | null;
 }
 
-const isNull = (h: string | null) => h == null;
-const eq = (id: string) => (h: string | null) => h === id;
-const prefix = (p: string) => (h: string | null) => typeof h === "string" && h.startsWith(p);
+// --- Spec interpretation --------------------------------------------------
 
-const control = (
-  match: (h: string | null) => boolean,
-  maxEdges?: number
-): PortDef => ({ match, portType: "control", maxEdges });
+interface RawMatch {
+  type: string;
+  value?: string;
+  values?: string[];
+}
+interface RawPort {
+  match: RawMatch;
+  portType: string;
+  maxEdges?: number;
+}
+interface RawNode {
+  sources: RawPort[];
+  targets: RawPort[];
+}
+interface SpecFile {
+  nodes: Record<string, RawNode>;
+}
 
-/** A plain pipeline node: one control input, one control output. */
-const PIPELINE: NodePorts = {
-  sources: [control(isNull)],
-  targets: [control(isNull)],
-};
+function toMatcher(d: RawMatch): (handleId: string | null) => boolean {
+  switch (d.type) {
+    case "eq":
+      return (h) => h === d.value;
+    case "prefix":
+      return (h) => typeof h === "string" && !!d.value && h.startsWith(d.value);
+    case "oneOf":
+      return (h) => h != null && Array.isArray(d.values) && d.values.includes(h);
+    case "null":
+    default:
+      return (h) => h == null || h === "";
+  }
+}
 
-/**
- * Port registry. Adding a node = declaring its ports here; no changes are needed
- * in the canvas or the rule engine. Dynamic handles (parallel branches, join
- * inputs) are matched by prefix.
- */
-const NODE_PORTS: Record<string, NodePorts> = {
-  // Triggers are roots: output only, never a connection target.
-  trigger: { sources: [control(isNull)], targets: [] },
-  schedule: { sources: [control(isNull)], targets: [] },
+function buildPorts(raw: RawNode): NodePorts {
+  const build = (ports: RawPort[]): PortDef[] =>
+    ports.map((p) => ({
+      match: toMatcher(p.match),
+      portType: p.portType as PortType,
+      maxEdges: p.maxEdges,
+    }));
+  return { sources: build(raw.sources), targets: build(raw.targets) };
+}
 
-  filter: PIPELINE,
-  classify: PIPELINE,
-  summarize: PIPELINE,
-  file: PIPELINE,
-  reply: PIPELINE,
-  chat_bot: PIPELINE,
-
-  // embed_rag continues the pipeline via its "rag" source handle.
-  embed_rag: { sources: [control(eq("rag"))], targets: [control(isNull)] },
-
-  parallel: { sources: [control(prefix("branch-"))], targets: [control(eq("in"))] },
-  // Each join input accepts exactly one branch.
-  join: { sources: [control(eq("out"))], targets: [control(prefix("in-"), 1)] },
-  loop: {
-    sources: [control((h) => h === "body" || h === "done")],
-    targets: [control(eq("in"))],
-  },
-
-  ai: {
-    sources: [control(eq("out"))],
-    targets: [
-      control(eq("in")),
-      { match: eq("model"), portType: "model", maxEdges: 1 },
-      { match: eq("tools"), portType: "tool" },
-    ],
-  },
-
-  // Resource nodes: output only.
-  llm_model: { sources: [{ match: eq("model"), portType: "model" }], targets: [] },
-  tool_mailbox_search: { sources: [{ match: eq("tools"), portType: "tool" }], targets: [] },
-  tool_get_message: { sources: [{ match: eq("tools"), portType: "tool" }], targets: [] },
-  tool_list_folders: { sources: [{ match: eq("tools"), portType: "tool" }], targets: [] },
-};
+const RAW_NODES = (spec as SpecFile).nodes;
+const NODE_PORTS: Record<string, NodePorts> = Object.fromEntries(
+  Object.entries(RAW_NODES).map(([type, raw]) => [type, buildPorts(raw)])
+);
+const DEFAULT_PORTS: NodePorts = NODE_PORTS._default;
 
 export function portsForType(type: string | undefined): NodePorts {
   if (type && NODE_PORTS[type]) return NODE_PORTS[type];
-  return PIPELINE;
+  return DEFAULT_PORTS;
 }
 
 /** Port type of a source handle, or null if the handle isn't a valid output. */
