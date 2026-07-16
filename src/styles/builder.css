@@ -429,6 +429,12 @@
   min-height: 0;
 }
 
+/* Scope highlight: nodes in the selected Parallel/Loop scope */
+.react-flow__node.rf-in-scope .rf-node {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 1px var(--accent-2), 0 0 14px var(--accent-glow);
+}
+
 /* Connection/flow validation problems panel */
 .flow-problems {
   margin: 0 16px 8px;

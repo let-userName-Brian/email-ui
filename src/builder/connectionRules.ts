@@ -137,6 +137,19 @@ export function targetPortSpec(
   return port ? { portType: port.portType, maxEdges: port.maxEdges } : null;
 }
 
+/**
+ * Does this node type expose at least one port of `portType` on the given side?
+ * Used to highlight compatible drop targets while dragging a connection.
+ */
+export function nodeHasPortOfType(
+  type: string | undefined,
+  portType: PortType,
+  side: "source" | "target"
+): boolean {
+  const ports = side === "source" ? portsForType(type).sources : portsForType(type).targets;
+  return ports.some((p) => p.portType === portType);
+}
+
 function labelFor(type: string | undefined): string {
   return (type && NODE_KIND_BY_TYPE[type]?.label) || type || "This node";
 }

@@ -8,7 +8,7 @@ import { FlowProblems } from "../builder/FlowProblems";
 import { NodeConfigPanel } from "../builder/NodeConfigPanel";
 import { NodePalette } from "../builder/NodePalette";
 import { RunResultsDrawer } from "../builder/RunResultsDrawer";
-import { validateFlow } from "../builder/validateFlow";
+import { scopeMemberIds, validateFlow } from "../builder/validateFlow";
 import { CcaisTemplatesView } from "../components/CcaisTemplatesView";
 import { FlowsView, type FlowsSection } from "../components/FlowsView";
 import { MailboxView } from "../components/MailboxView";
@@ -234,6 +234,25 @@ export function UserView({
     () => problems.filter((p) => p.severity === "error").length,
     [problems]
   );
+
+  // Highlight the Parallel/Loop scope of the selected node (className only,
+  // which is excluded from `document`, so this doesn't retrigger itself).
+  useEffect(() => {
+    const scope = new Set(selectedId ? scopeMemberIds(document, selectedId) : []);
+    setNodes((nds) => {
+      let changed = false;
+      const next = nds.map((n) => {
+        const inScope = scope.has(n.id);
+        const has = (n.className ?? "").split(" ").includes("rf-in-scope");
+        if (inScope === has) return n;
+        changed = true;
+        const classes = (n.className ?? "").split(" ").filter((c) => c && c !== "rf-in-scope");
+        if (inScope) classes.push("rf-in-scope");
+        return { ...n, className: classes.join(" ") || undefined };
+      });
+      return changed ? next : nds;
+    });
+  }, [selectedId, document, setNodes]);
 
   const openEditor = () => setScreen("editor");
 
